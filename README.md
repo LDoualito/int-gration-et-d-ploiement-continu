@@ -72,6 +72,11 @@ L'image est publiée dans `ghcr.io/ldoualito/int-gration-et-d-ploiement-continu:
 ne devient pas « healthy » (healthcheck du Dockerfile sur `/health`) pendant la mise à jour,
 Swarm revient tout seul à la version précédente (image + secret).
 Comme `order: start-first`, les anciens conteneurs restent en ligne pendant ce temps.
+Le workflow attend la fin de la mise à jour (`--detach=false`) puis vérifie l'image en ligne :
+si Swarm a fait un rollback, le job `deploy` échoue (rouge) au lieu d'afficher un faux succès.
+
+Testé avec le tag `v1.0.1-broken` (branche `demo-rollback`, `/health` renvoie 500) :
+Swarm est revenu à `v1.0.0` en ~50 s, sans coupure.
 
 ```bash
 docker service inspect my-app_app --format '{{.UpdateStatus.State}}'   # rollback_completed
