@@ -14,7 +14,9 @@ const PORT = process.env.PORT || 3000;
 
 const server = http.createServer((req, res) => {
   if (req.url === "/health") {
-    res.end("ok");
+    // VERSION VOLONTAIREMENT CASSEE pour tester le rollback automatique
+    res.statusCode = 500;
+    res.end("ko");
     return;
   }
 
