@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "build": "rm -rf dist && mkdir dist && cp -r src/* dist/"
+    "build": "rm -rf dist && mkdir dist && cp -r src/* dist/",
+    "start": "node src/server.js"
   },
   "license": "MIT"
 }

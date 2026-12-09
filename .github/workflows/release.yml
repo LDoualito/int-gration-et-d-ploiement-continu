@@ -1,0 +1,132 @@
+name: Release
+
+# Un tag v* = une version immuable
+# ex : git tag v1.0.0 && git push origin v1.0.0
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  # GHCR n'accepte que les minuscules, donc on écrit le nom de l'image à la main
+  IMAGE_NAME: ghcr.io/ldoualito/int-gration-et-d-ploiement-continu
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Lancer les tests
+        run: npm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@v7
+
+      - name: Connexion à GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build et push de l'image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+            ${{ env.IMAGE_NAME }}:latest
+
+      - name: Résumé
+        run: |
+          echo "## Image publiée" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image** : ${{ env.IMAGE_NAME }}:${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit** : ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+
+  sync-secrets:
+    needs: publish
+    uses: ./.github/workflows/sync-secrets.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets: inherit
+
+  deploy:
+    needs: sync-secrets
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@v7
+
+      - name: Configurer SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          echo "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+
+      - name: Envoyer le fichier compose sur le manager
+        run: |
+          scp compose.swarm.yml \
+            ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }}:/tmp/compose.yml
+
+      - name: Connexion du manager à GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} \
+              "docker login ghcr.io -u ${{ github.actor }} --password-stdin"
+
+      - name: Deploy
+        env:
+          VERSION: ${{ github.ref_name }}
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+        run: |
+          SECRET="app_env_${VERSION}"
+
+          ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} \
+            "IMAGE='$IMAGE' \
+             VERSION='$VERSION' \
+             APP_ENV_SECRET='$SECRET' \
+             docker stack deploy \
+               --with-registry-auth \
+               -c /tmp/compose.yml \
+               my-app"
+
+      - name: Vérifier le déploiement
+        run: |
+          ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker stack services my-app"
+          ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker service ps my-app_app"
+
+      - name: Résumé
+        if: always()
+        run: |
+          echo "## Déploiement Docker Swarm" >> $GITHUB_STEP_SUMMARY
+          echo "- **Version** : ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image** : ${{ env.IMAGE_NAME }}:${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Manager** : ${{ vars.MASTER_HOST }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Statut** : ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
