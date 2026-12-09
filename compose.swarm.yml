@@ -1,0 +1,27 @@
+# Docker Compose pour le déploiement Docker Swarm
+# Utilisé par : docker stack deploy -c compose.swarm.yml my-app
+services:
+  app:
+    image: ${IMAGE}
+    ports:
+      - "3000:3000"
+    environment:
+      APP_VERSION: ${VERSION}
+    secrets:
+      - source: app_env
+        target: /app/.env
+    deploy:
+      replicas: 3
+      update_config:
+        parallelism: 1
+        order: start-first
+        monitor: 30s
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        order: stop-first
+
+secrets:
+  app_env:
+    external: true
+    name: ${APP_ENV_SECRET}

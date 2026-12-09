@@ -1,0 +1,10 @@
+# Docker Compose pour le développement local
+# Lancer avec : docker compose up --build
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      APP_NAME: calc-local
+      APP_VERSION: dev
