@@ -113,6 +113,7 @@ jobs:
              VERSION='$VERSION' \
              APP_ENV_SECRET='$SECRET' \
              docker stack deploy \
+               --detach=false \
                --with-registry-auth \
                -c /tmp/compose.yml \
                my-app"
@@ -121,6 +122,20 @@ jobs:
         run: |
           ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker stack services my-app"
           ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker service ps my-app_app"
+
+      - name: Vérifier que la bonne version est en ligne
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+        run: |
+          # si Swarm a fait un rollback, l'image en ligne n'est pas celle qu'on vient de déployer
+          RUNNING=$(ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} \
+            "docker service inspect my-app_app --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'" | cut -d@ -f1)
+
+          if [ "$RUNNING" != "$IMAGE" ]; then
+            echo "::error::Échec du déploiement : Swarm a fait un rollback, l'image en ligne est $RUNNING"
+            exit 1
+          fi
+          echo "Version en ligne : $RUNNING"
 
       - name: Résumé
         if: always()
