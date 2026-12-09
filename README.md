@@ -11,6 +11,7 @@ Petite application Node.js (`src/calc.js` + un serveur HTTP `src/server.js`) uti
 | `deploy.yml` | manuel (staging / production) | Exo 3 : build une fois, tests en matrice, deploy |
 | `sync-secrets.yml` | manuel ou appelé par `release.yml` | Copie le secret GitHub `ENV_FILE_CONTENT` vers un secret Docker Swarm |
 | `release.yml` | tag `v*` | Tests → image dans GHCR → sync des secrets → `docker stack deploy` |
+| `rollback.yml` | manuel (version) | Redéploie une version déjà publiée (image + secret de cette version) |
 
 ## Docker Compose
 
@@ -64,6 +65,21 @@ git push origin v1.0.0
 ```
 
 L'image est publiée dans `ghcr.io/ldoualito/int-gration-et-d-ploiement-continu:v1.0.0`.
+
+## Revenir à une version précédente
+
+**Automatique** : dans `compose.swarm.yml`, `failure_action: rollback`. Si une nouvelle version
+ne devient pas « healthy » (healthcheck du Dockerfile sur `/health`) pendant la mise à jour,
+Swarm revient tout seul à la version précédente (image + secret).
+Comme `order: start-first`, les anciens conteneurs restent en ligne pendant ce temps.
+
+```bash
+docker service inspect my-app_app --format '{{.UpdateStatus.State}}'   # rollback_completed
+docker service ps my-app_app                                            # tâche "Failed" sur la version cassée
+```
+
+**Manuel** : onglet Actions → **Rollback** → *Run workflow* → version à remettre (ex : `v1.0.0`).
+Possible aussi directement sur le serveur : `docker service rollback my-app_app`.
 
 ## Vérifier le déploiement (sur le serveur)
 

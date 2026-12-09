@@ -1,0 +1,84 @@
+name: Rollback
+
+# Redéploie une version déjà publiée dans GHCR (ex : v1.0.0)
+# Lancement à la main depuis l'onglet Actions
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à redéployer (ex : v1.0.0)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: ghcr.io/ldoualito/int-gration-et-d-ploiement-continu
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@v7
+
+      - name: Configurer SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          echo "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+
+      - name: Vérifier que le secret de cette version existe
+        run: |
+          SECRET="app_env_${{ inputs.version }}"
+          if ! ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker secret inspect '$SECRET'" > /dev/null 2>&1; then
+            echo "::error::Le secret $SECRET n'existe pas, cette version n'a jamais été déployée"
+            exit 1
+          fi
+
+      - name: Envoyer le fichier compose sur le manager
+        run: |
+          scp compose.swarm.yml \
+            ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }}:/tmp/compose.yml
+
+      - name: Connexion du manager à GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} \
+              "docker login ghcr.io -u ${{ github.actor }} --password-stdin"
+
+      - name: Redéployer l'ancienne version
+        env:
+          VERSION: ${{ inputs.version }}
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ inputs.version }}
+        run: |
+          SECRET="app_env_${VERSION}"
+
+          ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} \
+            "IMAGE='$IMAGE' \
+             VERSION='$VERSION' \
+             APP_ENV_SECRET='$SECRET' \
+             docker stack deploy \
+               --with-registry-auth \
+               -c /tmp/compose.yml \
+               my-app"
+
+      - name: Vérifier le déploiement
+        run: |
+          ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker stack services my-app"
+          ssh ${{ vars.SSH_USER }}@${{ vars.MASTER_HOST }} "docker service ps my-app_app"
+
+      - name: Résumé
+        if: always()
+        run: |
+          echo "## Rollback Docker Swarm" >> $GITHUB_STEP_SUMMARY
+          echo "- **Version redéployée** : ${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image** : ${{ env.IMAGE_NAME }}:${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Lancé par** : ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Statut** : ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
